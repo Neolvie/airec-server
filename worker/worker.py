@@ -317,6 +317,10 @@ def process(rec_id, paths):
             "fine": transcript_rel(fine_out) if has_fine else None}
 
 
+# Записи из этой папки входящих — задания API: без Telegram и причёсывания
+API_PREFIX = "api/"
+
+
 def remove_job_files(rec_id):
     """Удаляет аудио, мету и кэши задания API; отметку удаления не трогает."""
     job_dir = os.path.dirname(os.path.join(INCOMING, rec_id))
@@ -592,9 +596,8 @@ def main():
             for rec_id, paths in sorted(scan_recordings().items()):
                 if rec_id in processed:
                     continue
-                meta = read_meta(rec_id)
-                if meta.get("mode") == "api":
-                    results[rec_id] = process_api(rec_id, paths, meta, results)
+                if rec_id.startswith(API_PREFIX):
+                    results[rec_id] = process_api(rec_id, paths, read_meta(rec_id), results)
                 elif is_settled(paths):
                     results[rec_id] = process(rec_id, paths)
                 else:

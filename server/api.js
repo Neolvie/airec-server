@@ -113,10 +113,12 @@ function startApi({ port, token, incomingDir, transcriptsDir, tmpDir, maxUploadM
     if (!ID_RE.test(id)) return res.status(404).json({ error: 'not found' });
     const entry = readJson(resultsFile, {})[`api/${id}`];
     const files = jobFiles(id);
-    if (files.length && !(entry && FINAL.has(entry.status))) {
+    if (files.some((f) => !f.endsWith('.deleted')) && !(entry && FINAL.has(entry.status))) {
       fs.writeFileSync(tombstone(id), '');
     }
-    for (const f of files) fs.rmSync(path.join(jobsDir, f), { force: true });
+    for (const f of files) {
+      if (!f.endsWith('.deleted')) fs.rmSync(path.join(jobsDir, f), { force: true });
+    }
     fs.rmSync(path.join(outDir, `${id}.json`), { force: true });
     log(`API DELETE: ${id}`);
     return res.json({ ok: true });
