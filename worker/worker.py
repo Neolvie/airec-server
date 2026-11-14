@@ -236,14 +236,19 @@ def telegram_send(text, file_path=None, chat_id=None):
         log(f"[telegram] ошибка отправки: {e}")
 
 
-def reply_chat_id(rec_id):
-    """chat_id для ответа: из меты записи (телеграм-загрузка) или None (общий)."""
+def read_meta(rec_id):
+    """Мета записи из <запись>.meta.json или пустой словарь."""
     meta_path = os.path.join(INCOMING, rec_id + ".meta.json")
     try:
         with open(meta_path, encoding="utf-8") as f:
-            return json.load(f).get("chat_id")
+            return json.load(f)
     except (OSError, ValueError):
-        return None
+        return {}
+
+
+def reply_chat_id(rec_id):
+    """chat_id для ответа: из меты записи (телеграм-загрузка) или None (общий)."""
+    return read_meta(rec_id).get("chat_id")
 
 
 def make_fine(source_path, fine_path):
@@ -310,6 +315,69 @@ def process(rec_id, paths):
                       chat_id=chat)
     return {"status": "ok", "source": transcript_rel(source_out),
             "fine": transcript_rel(fine_out) if has_fine else None}
+
+
+def remove_job_files(rec_id):
+    """Удаляет аудио, мету и кэши задания API; отметку удаления не трогает."""
+    job_dir = os.path.dirname(os.path.join(INCOMING, rec_id))
+    prefix = os.path.basename(rec_id) + "."
+    try:
+        names = os.listdir(job_dir)
+    except OSError:
+        return
+    for name in names:
+        if name.startswith(prefix) and not name.endswith(".deleted"):
+            try:
+                os.remove(os.path.join(job_dir, name))
+            except OSError:
+                pass
+
+
+def process_api(rec_id, paths, meta, results):
+    """Распознаёт задание API в JSON без Telegram и причёсывания.
+
+    Аудио удаляется после обработки; при отметке удаления результат не сохраняется.
+    """
+    src = pick_source(paths)
+    out = os.path.join(TRANSCRIPTS, rec_id + ".json")
+    tombstone = os.path.join(INCOMING, rec_id + ".deleted")
+    os.makedirs(os.path.dirname(out), exist_ok=True)
+    results[rec_id] = {"status": "processing"}
+    save_results(results)
+    log(f"[api] распознаю {src}")
+    t0 = time.time()
+    cmd = [sys.executable, os.path.join(os.path.dirname(__file__), "recognize.py"),
+           src, "--model", MODEL, "--language", meta.get("language") or LANGUAGE,
+           "--threads", THREADS, "--cluster-threshold", CLUSTER_THRESHOLD,
+           "--json-out", out]
+    if not meta.get("diarize", True):
+        cmd.append("--no-diar")
+    elif meta.get("speakers"):
+        cmd += ["--speakers", str(int(meta["speakers"]))]
+    result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8")
+    remove_job_files(rec_id)
+    status = {"status": "done", "json": transcript_rel(out)}
+    if result.returncode != 0:
+        log(f"[api] ОШИБКА распознавания {rec_id}:\n{result.stdout}\n{result.stderr}")
+        status = {"status": "error", "error": result.stderr[-500:]}
+    else:
+        try:
+            with open(out, encoding="utf-8") as f:
+                empty = not json.load(f).get("segments")
+        except (OSError, ValueError):
+            empty = True
+        if empty:
+            status = {"status": "empty"}
+    if os.path.exists(tombstone):
+        status = {"status": "deleted"}
+        os.remove(tombstone)
+    if status["status"] != "done":
+        try:
+            os.remove(out)
+        except OSError:
+            pass
+    log(f"[api] {rec_id}: {status['status']} за {(time.time() - t0) / 60:.1f} мин")
+    return status
 
 
 TG_OFFSET_FILE = os.path.join(TRANSCRIPTS, ".tg_offset")
@@ -479,6 +547,30 @@ def cleanup_old_audio(processed):
                 log(f"[cleanup] удалён (старше {AUDIO_RETENTION_DAYS} дн.): {path}")
             except OSError as e:
                 log(f"[cleanup] не удалось удалить {path}: {e}")
+    api_out = os.path.join(TRANSCRIPTS, "api")
+    try:
+        names = os.listdir(api_out)
+    except OSError:
+        names = []
+    for name in names:
+        path = os.path.join(api_out, name)
+        if name.endswith(".json") and os.path.getmtime(path) <= cutoff:
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+    api_in = os.path.join(INCOMING, "api")
+    try:
+        names = os.listdir(api_in)
+    except OSError:
+        names = []
+    for name in names:
+        path = os.path.join(api_in, name)
+        if name.endswith(".deleted") and time.time() - os.path.getmtime(path) > 86400:
+            try:
+                os.remove(path)
+            except OSError:
+                pass
 
 
 def main():
@@ -498,9 +590,15 @@ def main():
                 last_cleanup = time.time()
             poll_telegram()
             for rec_id, paths in sorted(scan_recordings().items()):
-                if rec_id in processed or not is_settled(paths):
+                if rec_id in processed:
                     continue
-                results[rec_id] = process(rec_id, paths)
+                meta = read_meta(rec_id)
+                if meta.get("mode") == "api":
+                    results[rec_id] = process_api(rec_id, paths, meta, results)
+                elif is_settled(paths):
+                    results[rec_id] = process(rec_id, paths)
+                else:
+                    continue
                 save_results(results)
                 processed.add(rec_id)
                 save_state(processed)

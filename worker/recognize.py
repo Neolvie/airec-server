@@ -4,6 +4,7 @@
 Использование:
     recognize.py <audio> [--model base|small|medium|large-v3] [--speakers N]
                  [--language ru] [--out <txt>] [--threads N] [--remerge]
+                 [--no-diar] [--json-out <json>]
 
 Выход: текстовый файл-диалог:
     [00:12:34] Собеседник 1:
@@ -13,6 +14,8 @@
     <out>.words.json  — слова whisper с таймкодами
     <out>.diar.json   — интервалы говорящих
 --remerge пересобирает диалог из кэшей без повторного распознавания.
+--no-diar пропускает диаризацию; --json-out пишет сегменты и слова с
+таймкодами в JSON вместо текстового диалога.
 """
 import argparse
 import json
@@ -71,19 +74,36 @@ def transcribe(wav, model_name, language, threads):
         vad_parameters=dict(threshold=0.25, min_silence_duration_ms=1000,
                             speech_pad_ms=200))
     words = []
+    seg_meta = []
     last_logged = 0
     for seg in segments:
+        idx = len(seg_meta)
+        seg_meta.append({"start": seg.start, "end": seg.end,
+                         "text": seg.text.strip(),
+                         "avg_logprob": seg.avg_logprob,
+                         "no_speech_prob": seg.no_speech_prob})
         if seg.words:
             for w in seg.words:
-                words.append({"w": w.word.strip(), "start": w.start, "end": w.end})
+                words.append({"w": w.word.strip(), "start": w.start,
+                              "end": w.end, "seg": idx})
         else:
-            words.append({"w": seg.text.strip(), "start": seg.start, "end": seg.end})
+            words.append({"w": seg.text.strip(), "start": seg.start,
+                          "end": seg.end, "seg": idx})
         if seg.end - last_logged >= 60:
             last_logged = seg.end
             log(f"[whisper] {seg.end / info.duration * 100:3.0f}% "
                 f"({fmt_ts(seg.end)} из {fmt_ts(info.duration)})")
     log(f"[whisper] готово: {len(words)} слов за {time.time() - t0:.0f}s")
-    return words
+    return {"words": words, "segments": seg_meta, "duration": info.duration}
+
+
+def load_words_cache(path):
+    """Читает кэш распознавания; список слов старого формата оборачивает в словарь."""
+    with open(path, encoding="utf-8") as f:
+        data = json.load(f)
+    if isinstance(data, list):
+        return {"words": data, "segments": None, "duration": None}
+    return data
 
 
 def load_wav16k(path):
@@ -420,6 +440,27 @@ def write_dialog(replicas, dst):
             f.write(" ".join(r["words"]) + "\n\n")
 
 
+def write_json(rec, labels, dst):
+    """Пишет сегменты whisper со словами, таймкодами и метками говорящих."""
+    words = rec["words"]
+    meta = rec.get("segments")
+    if meta is None:
+        meta = [{"start": words[0]["start"], "end": words[-1]["end"],
+                 "text": " ".join(w["w"] for w in words),
+                 "avg_logprob": 0.0, "no_speech_prob": 0.0}] if words else []
+    segments = [dict(m, words=[]) for m in meta]
+    for w, lab in zip(words, labels):
+        segments[w.get("seg", 0)]["words"].append(
+            {"w": w["w"], "start": w["start"], "end": w["end"], "speaker": lab})
+    duration = rec.get("duration")
+    if duration is None:
+        duration = words[-1]["end"] if words else 0.0
+    with open(dst, "w", encoding="utf-8") as f:
+        json.dump({"duration": duration,
+                   "segments": [s for s in segments if s["words"]]},
+                  f, ensure_ascii=False)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -447,6 +488,11 @@ def main():
     ap.add_argument("--hf-token", default=None)
     ap.add_argument("--remerge", action="store_true",
                     help="пересобрать диалог из кэшей без распознавания")
+    ap.add_argument("--no-diar", action="store_true",
+                    help="не выполнять диаризацию, говорящий не определяется")
+    ap.add_argument("--json-out", default=None,
+                    help="путь к json с сегментами и словами "
+                         "(текстовый диалог при этом не пишется)")
     args = ap.parse_args()
 
     src = os.path.abspath(args.audio)
@@ -466,11 +512,12 @@ def main():
 
     t0 = time.time()
     if args.remerge:
-        with open(words_cache, encoding="utf-8") as f:
-            words = json.load(f)
-        with open(diar_cache, encoding="utf-8") as f:
-            turns = json.load(f)
-        log(f"[кэш] слов: {len(words)}, интервалов: {len(turns)}")
+        rec = load_words_cache(words_cache)
+        turns = []
+        if not args.no_diar:
+            with open(diar_cache, encoding="utf-8") as f:
+                turns = json.load(f)
+        log(f"[кэш] слов: {len(rec['words'])}, интервалов: {len(turns)}")
     else:
         token = read_token(args)
         if args.engine == "pyannote" and not token:
@@ -511,22 +558,29 @@ def main():
         from concurrent.futures import ThreadPoolExecutor
         with ThreadPoolExecutor(max_workers=2) as ex:
             fw = None if os.path.exists(words_cache) else ex.submit(words_job)
-            fd = None if os.path.exists(diar_cache) else ex.submit(diar_job)
+            fd = (None if args.no_diar or os.path.exists(diar_cache)
+                  else ex.submit(diar_job))
             if fw:
-                words = fw.result()
+                rec = fw.result()
             else:
-                with open(words_cache, encoding="utf-8") as f:
-                    words = json.load(f)
-                log(f"[кэш] слова: {len(words)} из {words_cache}")
+                rec = load_words_cache(words_cache)
+                log(f"[кэш] слова: {len(rec['words'])} из {words_cache}")
             if fd:
                 turns = fd.result()
+            elif args.no_diar:
+                turns = []
             else:
                 with open(diar_cache, encoding="utf-8") as f:
                     turns = json.load(f)
                 log(f"[кэш] интервалы: {len(turns)} из {diar_cache}")
 
+    words = rec["words"]
     turns = merge_minor_speakers(turns)
     labels = assign_speakers(words, turns)
+    if args.json_out:
+        write_json(rec, labels, args.json_out)
+        log(f"Готово за {time.time() - t0:.0f}s: {len(words)} слов -> {args.json_out}")
+        return
     replicas = build_dialog(words, labels)
     write_dialog(replicas, dst)
     n_spk = len({r["speaker"] for r in replicas})
