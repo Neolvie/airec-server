@@ -15,32 +15,15 @@ function readJson(file, fallback) {
   }
 }
 
-function digest(value) {
-  return crypto.createHash('sha256').update(String(value)).digest();
-}
-
-// Запускает API заданий распознавания на отдельном порту; без токена не стартует
-function startApi({ port, token, incomingDir, transcriptsDir, tmpDir, maxUploadMb, mediaExt, log }) {
-  if (!token) {
-    log('API заданий выключен: не задан API_TOKEN');
-    return null;
-  }
+// Запускает API заданий распознавания на отдельном порту
+function startApi({ port, incomingDir, transcriptsDir, tmpDir, maxUploadMb, mediaExt, log }) {
   const jobsDir = path.join(incomingDir, 'api');
   const outDir = path.join(transcriptsDir, 'api');
   const resultsFile = path.join(transcriptsDir, '.results.json');
-  const expected = digest(token);
   fs.mkdirSync(jobsDir, { recursive: true });
 
   const app = express();
   const upload = multer({ dest: tmpDir, limits: { fileSize: maxUploadMb * 1024 * 1024 } });
-
-  app.use((req, res, next) => {
-    const m = /^Bearer (.+)$/.exec(req.get('authorization') || '');
-    if (!m || !crypto.timingSafeEqual(digest(m[1]), expected)) {
-      return res.status(401).json({ error: 'unauthorized' });
-    }
-    return next();
-  });
 
   // Файлы задания во входящих: аудио, мета и кэши распознавания
   const jobFiles = (id) => {
