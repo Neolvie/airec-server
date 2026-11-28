@@ -13,7 +13,13 @@ RUN pip install --no-cache-dir nvidia-cublas-cu12==12.8.4.1 nvidia-cudnn-cu12==9
 
 ENV LD_LIBRARY_PATH=/usr/local/lib/python3.12/site-packages/nvidia/cublas/lib:/usr/local/lib/python3.12/site-packages/nvidia/cudnn/lib:/usr/local/lib/python3.12/site-packages/nvidia/cuda_runtime/lib:/usr/local/lib/python3.12/site-packages/nvidia/cufft/lib:/usr/local/lib/python3.12/site-packages/nvidia/curand/lib:/usr/local/lib/python3.12/site-packages/nvidia/nvjitlink/lib
 
-RUN pip install --no-cache-dir torch==2.8.0 torchaudio==2.8.0 pyannote.audio==4.0.4
+RUN pip install --no-cache-dir pip==26.3
+
+RUN --mount=type=cache,target=/root/.cache/pip \
+    pip install --timeout 120 --retries 10 --resume-retries 50 torch==2.8.0 torchaudio==2.8.0
+
+RUN --mount=type=cache,target=/root/.cache/pip \
+    pip install --timeout 120 --retries 10 --resume-retries 50 pyannote.audio==4.0.4
 
 # Новые зависимости добавлять отдельным RUN здесь, ниже существующих:
 # правка слоёв выше заставляет заново скачивать библиотеки CUDA и PyTorch.
