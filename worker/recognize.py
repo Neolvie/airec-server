@@ -110,7 +110,14 @@ def transcribe(wav, model_name, language, threads):
                          "no_speech_prob": seg.no_speech_prob})
         if seg.words:
             for w in seg.words:
-                words.append({"w": w.word.strip(), "start": w.start,
+                text = w.word.strip()
+                glued = (len(text) > 1 and text.startswith("-")
+                         and not w.word.startswith(" "))
+                if glued and words and words[-1]["seg"] == idx:
+                    words[-1]["w"] += text
+                    words[-1]["end"] = w.end
+                    continue
+                words.append({"w": text, "start": w.start,
                               "end": w.end, "seg": idx})
         else:
             words.append({"w": seg.text.strip(), "start": seg.start,
