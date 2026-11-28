@@ -152,9 +152,6 @@ SHERPA_EMB = os.path.join(MODELS_DIR,
 
 def _sherpa_provider():
     """Провайдер onnxruntime для диаризации: cuda на видеокарте, иначе cpu."""
-    forced = os.environ.get("DIAR_PROVIDER")
-    if forced:
-        return forced
     return "cuda" if os.environ.get("WHISPER_DEVICE") == "cuda" else "cpu"
 
 
@@ -180,7 +177,7 @@ def diarize_sherpa_wav(wav, args):
 
 
 def diarize_sherpa_isolated(wav, args):
-    """Диаризация sherpa в отдельном процессе; при сбое на cuda повторяет на cpu.
+    """Диаризация sherpa в отдельном процессе.
 
     Отдельный процесс нужен, чтобы аварийное завершение нативных библиотек
     диаризации не роняло вызывающий процесс.
@@ -193,11 +190,7 @@ def diarize_sherpa_isolated(wav, args):
     if args.speakers:
         cmd += ["--speakers", str(args.speakers)]
     try:
-        provider = _sherpa_provider()
-        code = subprocess.run(cmd, env=dict(os.environ, DIAR_PROVIDER=provider)).returncode
-        if code != 0 and provider == "cuda":
-            log(f"[diar] СБОЙ на видеокарте (код {code}), повторяю на процессоре")
-            code = subprocess.run(cmd, env=dict(os.environ, DIAR_PROVIDER="cpu")).returncode
+        code = subprocess.run(cmd).returncode
         if code != 0:
             raise RuntimeError(f"диаризация завершилась с кодом {code}")
         with open(out, encoding="utf-8") as f:
