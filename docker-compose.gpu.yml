@@ -2,6 +2,7 @@ services:
   worker:
     environment:
       WHISPER_DEVICE: cuda
+      DIAR_ENGINE: ${DIAR_ENGINE:-pyannote}
     deploy:
       resources:
         reservations:

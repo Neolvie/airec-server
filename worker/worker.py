@@ -28,6 +28,7 @@ MODEL = os.environ.get("WHISPER_MODEL", "medium")
 LANGUAGE = os.environ.get("LANGUAGE", "ru")
 THREADS = os.environ.get("THREADS", "8")
 CLUSTER_THRESHOLD = os.environ.get("DIAR_CLUSTER_THRESHOLD", "auto")
+DIAR_ENGINE = os.environ.get("DIAR_ENGINE") or "sherpa"
 KEEP_LOADED = os.environ.get("WHISPER_KEEP_LOADED", "").lower() in ("1", "true", "yes")
 POLL_SEC = 5
 # Пауза после появления файла: пара wav+m4a одной записи должна успеть доехать
@@ -300,7 +301,7 @@ def process(rec_id, paths):
     ok, output = run_recognize(
         [src, "--model", MODEL, "--language", LANGUAGE,
          "--threads", THREADS, "--cluster-threshold", CLUSTER_THRESHOLD,
-         "--out", tmp_out])
+         "--engine", DIAR_ENGINE, "--out", tmp_out])
     if not ok:
         log(f"[queue] ОШИБКА распознавания {rec_id}:\n{output}")
         telegram_send(f"❌ Ошибка распознавания {rec_id}:\n{output[-500:]}",
@@ -374,7 +375,7 @@ def process_api(rec_id, paths, meta, results):
     t0 = time.time()
     args = [src, "--model", MODEL, "--language", meta.get("language") or LANGUAGE,
             "--threads", THREADS, "--cluster-threshold", CLUSTER_THRESHOLD,
-            "--json-out", out]
+            "--engine", DIAR_ENGINE, "--json-out", out]
     if not meta.get("diarize", True):
         args.append("--no-diar")
     elif meta.get("speakers"):
@@ -602,6 +603,7 @@ def main():
     log(f"worker запущен: {INCOMING} -> {TRANSCRIPTS}, model={MODEL}, "
         f"устройство={os.environ.get('WHISPER_DEVICE') or 'cpu'}, "
         f"модель в памяти={'да' if KEEP_LOADED else 'нет'}, "
+        f"диаризация={DIAR_ENGINE}, "
         f"хранение аудио {AUDIO_RETENTION_DAYS} дн.")
     processed = load_state()
     results = load_results()

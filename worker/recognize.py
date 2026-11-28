@@ -176,8 +176,19 @@ def diarize_sherpa_wav(wav, args):
     return diarize_sherpa(wav, args.speakers, args.threads, thr)
 
 
-def diarize_sherpa_isolated(wav, args):
-    """Диаризация sherpa в отдельном процессе.
+PYANNOTE_PIPELINE = (os.environ.get("PYANNOTE_PIPELINE")
+                     or "pyannote/speaker-diarization-community-1")
+
+
+def _pyannote_cached():
+    """Есть ли пайплайн pyannote в локальном кэше Hugging Face."""
+    home = os.environ.get("HF_HOME") or os.path.expanduser("~/.cache/huggingface")
+    return os.path.isdir(os.path.join(
+        home, "hub", "models--" + PYANNOTE_PIPELINE.replace("/", "--")))
+
+
+def diarize_isolated(wav, args, token):
+    """Диаризация в отдельном процессе.
 
     Отдельный процесс нужен, чтобы аварийное завершение нативных библиотек
     диаризации не роняло вызывающий процесс.
@@ -185,12 +196,24 @@ def diarize_sherpa_isolated(wav, args):
     fd, out = tempfile.mkstemp(suffix=".diar.json")
     os.close(fd)
     cmd = [sys.executable, os.path.abspath(__file__), wav, "--diar-only", out,
-           "--threads", str(args.threads),
+           "--engine", args.engine, "--threads", str(args.threads),
            "--cluster-threshold", str(args.cluster_threshold)]
-    if args.speakers:
-        cmd += ["--speakers", str(args.speakers)]
+    for flag, value in (("--speakers", args.speakers),
+                        ("--min-speakers", args.min_speakers),
+                        ("--max-speakers", args.max_speakers)):
+        if value:
+            cmd += [flag, str(value)]
+    env = dict(os.environ)
+    if token:
+        env["HF_TOKEN"] = token
     try:
-        code = subprocess.run(cmd).returncode
+        if args.engine == "pyannote" and _pyannote_cached():
+            code = subprocess.run(cmd, env=dict(env, HF_HUB_OFFLINE="1")).returncode
+            if code != 0:
+                log("[diar] из локального кэша не получилось, пробую с доступом к сети")
+                code = subprocess.run(cmd, env=env).returncode
+        else:
+            code = subprocess.run(cmd, env=env).returncode
         if code != 0:
             raise RuntimeError(f"диаризация завершилась с кодом {code}")
         with open(out, encoding="utf-8") as f:
@@ -409,13 +432,13 @@ def diarize(wav, token, num_speakers, min_speakers=None, max_speakers=None):
     import torch
     from pyannote.audio import Pipeline
     t0 = time.time()
-    log("[diar] загрузка пайплайна pyannote/speaker-diarization-3.1")
+    device = "cuda" if os.environ.get("WHISPER_DEVICE") == "cuda" else "cpu"
+    log(f"[diar] загрузка пайплайна {PYANNOTE_PIPELINE} ({device})")
     try:
-        pipeline = Pipeline.from_pretrained("pyannote/speaker-diarization-3.1", token=token)
+        pipeline = Pipeline.from_pretrained(PYANNOTE_PIPELINE, token=token)
     except TypeError:
-        pipeline = Pipeline.from_pretrained("pyannote/speaker-diarization-3.1",
-                                            use_auth_token=token)
-    pipeline.to(torch.device("cpu"))
+        pipeline = Pipeline.from_pretrained(PYANNOTE_PIPELINE, use_auth_token=token)
+    pipeline.to(torch.device(device))
     log(f"[diar] пайплайн готов за {time.time() - t0:.0f}s, диаризация...")
     kwargs = {}
     if num_speakers:
@@ -571,13 +594,18 @@ def main(argv=None):
                     help="путь к json с сегментами и словами "
                          "(текстовый диалог при этом не пишется)")
     ap.add_argument("--diar-only", default=None, metavar="JSON",
-                    help="служебный режим: диаризация sherpa готового wav 16 кГц "
+                    help="служебный режим: диаризация готового wav 16 кГц "
                          "с записью интервалов в json")
     args = ap.parse_args(argv)
 
     if args.diar_only:
+        if args.engine == "sherpa":
+            turns = diarize_sherpa_wav(args.audio, args)
+        else:
+            turns = diarize(args.audio, read_token(args), args.speakers,
+                            args.min_speakers, args.max_speakers)
         with open(args.diar_only, "w", encoding="utf-8") as f:
-            json.dump(diarize_sherpa_wav(args.audio, args), f, ensure_ascii=False)
+            json.dump(turns, f, ensure_ascii=False)
         return
 
     src = os.path.abspath(args.audio)
@@ -623,11 +651,7 @@ def main(argv=None):
             log(f"[ffmpeg] конвертация (оригинальный уровень): {src}")
             wav = to_wav16k(src)
             try:
-                if args.engine == "sherpa":
-                    result = diarize_sherpa_isolated(wav, args)
-                else:
-                    result = diarize(wav, token, args.speakers,
-                                     args.min_speakers, args.max_speakers)
+                result = diarize_isolated(wav, args, token)
             finally:
                 os.remove(wav)
             with open(diar_cache, "w", encoding="utf-8") as f:
