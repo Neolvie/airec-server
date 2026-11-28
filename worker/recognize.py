@@ -155,6 +155,19 @@ def _sherpa_provider():
     return "cuda" if os.environ.get("WHISPER_DEVICE") == "cuda" else "cpu"
 
 
+def _sherpa_seg_model():
+    """Путь к модели сегментации; для cuda - копия без узла If в каталоге кэша."""
+    if _sherpa_provider() != "cuda":
+        return SHERPA_SEG
+    cache_dir = os.environ.get("HF_HOME") or tempfile.gettempdir()
+    dst = os.path.join(cache_dir, "pyannote-segmentation-3-0-noif.onnx")
+    if not os.path.exists(dst):
+        import segmodel
+        os.makedirs(cache_dir, exist_ok=True)
+        segmodel.inline_if(SHERPA_SEG, dst)
+    return dst
+
+
 def _sherpa_process(waveform, num_speakers, threads, cluster_threshold):
     """Один проход sherpa-диаризации, возвращает интервалы с метками."""
     import sherpa_onnx
@@ -164,7 +177,7 @@ def _sherpa_process(waveform, num_speakers, threads, cluster_threshold):
     config = sherpa_onnx.OfflineSpeakerDiarizationConfig(
         segmentation=sherpa_onnx.OfflineSpeakerSegmentationModelConfig(
             pyannote=sherpa_onnx.OfflineSpeakerSegmentationPyannoteModelConfig(
-                model=SHERPA_SEG),
+                model=_sherpa_seg_model()),
             num_threads=threads, provider=_sherpa_provider()),
         embedding=sherpa_onnx.SpeakerEmbeddingExtractorConfig(
             model=SHERPA_EMB, num_threads=threads,
