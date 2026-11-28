@@ -436,6 +436,9 @@ def diarize_sherpa_adaptive(wav, threads, max_speakers=8):
 
 
 def diarize(wav, token, num_speakers, min_speakers=None, max_speakers=None):
+    import warnings
+    warnings.filterwarnings("ignore", message=".*TensorFloat-32.*")
+    warnings.filterwarnings("ignore", message=".*degrees of freedom is <= 0.*")
     import torch
     from pyannote.audio import Pipeline
     t0 = time.time()

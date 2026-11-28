@@ -7,6 +7,7 @@ services:
     volumes:
       - ./data:/data
     environment:
+      TZ: ${TZ:-UTC}
       WEB_LOGIN: ${WEB_LOGIN:-}
       WEB_PASSWORD: ${WEB_PASSWORD:-}
       ALLOWED_SN: ${ALLOWED_SN:-}
@@ -20,6 +21,7 @@ services:
       - ./models:/models:ro
       - whisper-cache:/cache
     environment:
+      TZ: ${TZ:-UTC}
       WHISPER_MODEL: ${WHISPER_MODEL:-medium}
       WHISPER_DEVICE: ${WHISPER_DEVICE:-cpu}
       WHISPER_COMPUTE_TYPE: ${WHISPER_COMPUTE_TYPE:-}
