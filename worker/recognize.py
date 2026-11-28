@@ -61,17 +61,38 @@ def to_wav16k(src, normalize=False):
     return wav
 
 
-def transcribe(wav, model_name, language, threads):
+_WHISPER_MODELS = {}
+
+
+def load_whisper(model_name, threads):
+    """Возвращает модель whisper; загруженная один раз живёт до конца процесса."""
     from faster_whisper import WhisperModel
-    t0 = time.time()
+    from huggingface_hub.errors import LocalEntryNotFoundError
     device = os.environ.get("WHISPER_DEVICE") or "cpu"
     compute_type = (os.environ.get("WHISPER_COMPUTE_TYPE")
                     or ("float16" if device == "cuda" else "int8"))
+    key = (model_name, device, compute_type)
+    if key in _WHISPER_MODELS:
+        log(f"[whisper] модель '{model_name}' уже в памяти ({device}, {compute_type})")
+        return _WHISPER_MODELS[key]
+    t0 = time.time()
     log(f"[whisper] загрузка модели '{model_name}' "
         f"({device}, {compute_type}, threads={threads})")
-    model = WhisperModel(model_name, device=device, compute_type=compute_type,
-                         cpu_threads=threads)
-    log(f"[whisper] модель готова за {time.time() - t0:.0f}s, распознаю...")
+    kwargs = dict(device=device, compute_type=compute_type, cpu_threads=threads)
+    try:
+        model = WhisperModel(model_name, local_files_only=True, **kwargs)
+    except LocalEntryNotFoundError:
+        log(f"[whisper] модели '{model_name}' нет в кэше, скачиваю")
+        model = WhisperModel(model_name, **kwargs)
+    log(f"[whisper] модель готова за {time.time() - t0:.0f}s")
+    _WHISPER_MODELS[key] = model
+    return model
+
+
+def transcribe(wav, model_name, language, threads):
+    t0 = time.time()
+    model = load_whisper(model_name, threads)
+    log("[whisper] распознаю...")
     segments, info = model.transcribe(
         wav, language=language, vad_filter=True, word_timestamps=True,
         condition_on_previous_text=False, no_speech_threshold=0.9,
@@ -473,7 +494,7 @@ def write_json(rec, labels, dst):
                   f, ensure_ascii=False)
 
 
-def main():
+def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("audio", help="путь к аудиофайлу (m4a/mp3/wav/ogg...)")
@@ -505,7 +526,7 @@ def main():
     ap.add_argument("--json-out", default=None,
                     help="путь к json с сегментами и словами "
                          "(текстовый диалог при этом не пишется)")
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
 
     src = os.path.abspath(args.audio)
     if not os.path.exists(src):

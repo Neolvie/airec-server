@@ -198,6 +198,7 @@ curl -X POST http://localhost:8080/api/upload \
 | `WHISPER_MODEL` | `medium` | Модель faster-whisper (`small` — быстрее, `large-v3` — точнее) |
 | `WHISPER_DEVICE` | `cpu` | Устройство распознавания; `cuda` выставляет `docker-compose.gpu.yml` |
 | `WHISPER_COMPUTE_TYPE` | — | Точность вычислений; пусто = `int8` на процессоре, `float16` на видеокарте |
+| `WHISPER_KEEP_LOADED` | `true` | `true` – модель whisper остаётся в памяти между записями; `false` – загружается на каждую запись и освобождает память после неё |
 | `LANGUAGE` | `ru` | Язык распознавания |
 | `THREADS` | `8` | Потоки CPU на распознавание |
 | `WEB_LOGIN` / `WEB_PASSWORD` | — | Вход на веб-страницу; пусто = веб выключен |

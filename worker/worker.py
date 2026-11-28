@@ -13,6 +13,7 @@ import re
 import subprocess
 import sys
 import time
+import traceback
 import urllib.parse
 import urllib.request
 
@@ -27,6 +28,7 @@ MODEL = os.environ.get("WHISPER_MODEL", "medium")
 LANGUAGE = os.environ.get("LANGUAGE", "ru")
 THREADS = os.environ.get("THREADS", "8")
 CLUSTER_THRESHOLD = os.environ.get("DIAR_CLUSTER_THRESHOLD", "auto")
+KEEP_LOADED = os.environ.get("WHISPER_KEEP_LOADED", "").lower() in ("1", "true", "yes")
 POLL_SEC = 5
 # Пауза после появления файла: пара wav+m4a одной записи должна успеть доехать
 SETTLE_SEC = 20
@@ -265,6 +267,27 @@ def make_fine(source_path, fine_path):
         return False
 
 
+def run_recognize(args):
+    """Запускает распознавание с аргументами recognize.py.
+
+    При KEEP_LOADED работает внутри процесса воркера, и модель остаётся в памяти;
+    иначе отдельным процессом. Возвращает (успех, текст вывода или ошибки).
+    """
+    if KEEP_LOADED:
+        import recognize
+        try:
+            recognize.main(args)
+        except SystemExit as e:
+            if e.code not in (None, 0):
+                return False, str(e.code)
+        except Exception:
+            return False, traceback.format_exc()
+        return True, ""
+    cmd = [sys.executable, os.path.join(os.path.dirname(__file__), "recognize.py")] + args
+    result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8")
+    return result.returncode == 0, f"{result.stdout}\n{result.stderr}"
+
+
 def process(rec_id, paths):
     src = pick_source(paths)
     chat = reply_chat_id(rec_id)
@@ -274,14 +297,13 @@ def process(rec_id, paths):
     log(f"[queue] распознаю {src}")
     telegram_send(f"🎙 Новая запись: {rec_id}\nРаспознаю...", chat_id=chat)
     t0 = time.time()
-    cmd = [sys.executable, os.path.join(os.path.dirname(__file__), "recognize.py"),
-           src, "--model", MODEL, "--language", LANGUAGE,
-           "--threads", THREADS, "--cluster-threshold", CLUSTER_THRESHOLD,
-           "--out", tmp_out]
-    result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8")
-    if result.returncode != 0:
-        log(f"[queue] ОШИБКА распознавания {rec_id}:\n{result.stdout}\n{result.stderr}")
-        telegram_send(f"❌ Ошибка распознавания {rec_id}:\n{result.stderr[-500:]}",
+    ok, output = run_recognize(
+        [src, "--model", MODEL, "--language", LANGUAGE,
+         "--threads", THREADS, "--cluster-threshold", CLUSTER_THRESHOLD,
+         "--out", tmp_out])
+    if not ok:
+        log(f"[queue] ОШИБКА распознавания {rec_id}:\n{output}")
+        telegram_send(f"❌ Ошибка распознавания {rec_id}:\n{output[-500:]}",
                       chat_id=chat)
         return {"status": "error"}
     try:
@@ -350,20 +372,19 @@ def process_api(rec_id, paths, meta, results):
     save_results(results)
     log(f"[api] распознаю {src}")
     t0 = time.time()
-    cmd = [sys.executable, os.path.join(os.path.dirname(__file__), "recognize.py"),
-           src, "--model", MODEL, "--language", meta.get("language") or LANGUAGE,
-           "--threads", THREADS, "--cluster-threshold", CLUSTER_THRESHOLD,
-           "--json-out", out]
+    args = [src, "--model", MODEL, "--language", meta.get("language") or LANGUAGE,
+            "--threads", THREADS, "--cluster-threshold", CLUSTER_THRESHOLD,
+            "--json-out", out]
     if not meta.get("diarize", True):
-        cmd.append("--no-diar")
+        args.append("--no-diar")
     elif meta.get("speakers"):
-        cmd += ["--speakers", str(int(meta["speakers"]))]
-    result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8")
+        args += ["--speakers", str(int(meta["speakers"]))]
+    ok, output = run_recognize(args)
     remove_job_files(rec_id)
     status = {"status": "done", "json": transcript_rel(out)}
-    if result.returncode != 0:
-        log(f"[api] ОШИБКА распознавания {rec_id}:\n{result.stdout}\n{result.stderr}")
-        status = {"status": "error", "error": result.stderr[-500:]}
+    if not ok:
+        log(f"[api] ОШИБКА распознавания {rec_id}:\n{output}")
+        status = {"status": "error", "error": output[-500:]}
     else:
         try:
             with open(out, encoding="utf-8") as f:
@@ -580,6 +601,7 @@ def cleanup_old_audio(processed):
 def main():
     log(f"worker запущен: {INCOMING} -> {TRANSCRIPTS}, model={MODEL}, "
         f"устройство={os.environ.get('WHISPER_DEVICE') or 'cpu'}, "
+        f"модель в памяти={'да' if KEEP_LOADED else 'нет'}, "
         f"хранение аудио {AUDIO_RETENTION_DAYS} дн.")
     processed = load_state()
     results = load_results()
