@@ -64,8 +64,13 @@ def to_wav16k(src, normalize=False):
 def transcribe(wav, model_name, language, threads):
     from faster_whisper import WhisperModel
     t0 = time.time()
-    log(f"[whisper] загрузка модели '{model_name}' (CPU, int8, threads={threads})")
-    model = WhisperModel(model_name, device="cpu", compute_type="int8", cpu_threads=threads)
+    device = os.environ.get("WHISPER_DEVICE") or "cpu"
+    compute_type = (os.environ.get("WHISPER_COMPUTE_TYPE")
+                    or ("float16" if device == "cuda" else "int8"))
+    log(f"[whisper] загрузка модели '{model_name}' "
+        f"({device}, {compute_type}, threads={threads})")
+    model = WhisperModel(model_name, device=device, compute_type=compute_type,
+                         cpu_threads=threads)
     log(f"[whisper] модель готова за {time.time() - t0:.0f}s, распознаю...")
     segments, info = model.transcribe(
         wav, language=language, vad_filter=True, word_timestamps=True,

@@ -125,6 +125,27 @@ docker compose logs -f worker
 
 Первая расшифровка стартует медленно — worker скачивает модель whisper.
 
+### Распознавание на видеокарте NVIDIA
+
+По умолчанию whisper работает на процессоре. Чтобы распознавать на видеокарте,
+нужен драйвер NVIDIA и Docker с доступом к GPU: на Linux – NVIDIA Container
+Toolkit, на Windows – Docker Desktop с движком WSL 2. Проверка:
+
+```bash
+docker run --rm --gpus all nvidia/cuda:12.4.1-base-ubuntu22.04 nvidia-smi
+```
+
+Затем в `.env` добавить две строки и перезапустить `docker compose up -d --build`:
+
+```
+COMPOSE_FILE=docker-compose.yml:docker-compose.gpu.yml
+COMPOSE_PATH_SEPARATOR=:
+```
+
+В логе воркера при распознавании появится `(cuda, float16, ...)`. Диаризация
+остаётся на процессоре. На карте с 8 ГБ памяти можно поставить
+`WHISPER_MODEL=large-v3`.
+
 ### 5. HTTPS для диктофона
 
 Приложению AIREC нужен внешний HTTPS-URL. Самый простой способ — Caddy
@@ -175,6 +196,8 @@ curl -X POST http://localhost:8080/api/upload \
 | Переменная | По умолчанию | Что делает |
 |---|---|---|
 | `WHISPER_MODEL` | `medium` | Модель faster-whisper (`small` — быстрее, `large-v3` — точнее) |
+| `WHISPER_DEVICE` | `cpu` | Устройство распознавания; `cuda` выставляет `docker-compose.gpu.yml` |
+| `WHISPER_COMPUTE_TYPE` | — | Точность вычислений; пусто = `int8` на процессоре, `float16` на видеокарте |
 | `LANGUAGE` | `ru` | Язык распознавания |
 | `THREADS` | `8` | Потоки CPU на распознавание |
 | `WEB_LOGIN` / `WEB_PASSWORD` | — | Вход на веб-страницу; пусто = веб выключен |

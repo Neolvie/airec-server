@@ -21,6 +21,8 @@ services:
       - whisper-cache:/cache
     environment:
       WHISPER_MODEL: ${WHISPER_MODEL:-medium}
+      WHISPER_DEVICE: ${WHISPER_DEVICE:-cpu}
+      WHISPER_COMPUTE_TYPE: ${WHISPER_COMPUTE_TYPE:-}
       LANGUAGE: ${LANGUAGE:-ru}
       THREADS: ${THREADS:-8}
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
