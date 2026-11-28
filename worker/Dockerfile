@@ -13,6 +13,9 @@ RUN pip install --no-cache-dir nvidia-cublas-cu12==12.8.4.1 nvidia-cudnn-cu12==9
 
 ENV LD_LIBRARY_PATH=/usr/local/lib/python3.12/site-packages/nvidia/cublas/lib:/usr/local/lib/python3.12/site-packages/nvidia/cudnn/lib:/usr/local/lib/python3.12/site-packages/nvidia/cuda_runtime/lib:/usr/local/lib/python3.12/site-packages/nvidia/cufft/lib:/usr/local/lib/python3.12/site-packages/nvidia/curand/lib:/usr/local/lib/python3.12/site-packages/nvidia/nvjitlink/lib
 
+# Новые зависимости добавлять отдельным RUN здесь, ниже существующих:
+# правка слоёв выше заставляет заново скачивать библиотеки CUDA (около 2 ГБ).
+
 WORKDIR /app
 COPY recognize.py worker.py refine.py segmodel.py ./
 
