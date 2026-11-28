@@ -579,6 +579,7 @@ def cleanup_old_audio(processed):
 
 def main():
     log(f"worker запущен: {INCOMING} -> {TRANSCRIPTS}, model={MODEL}, "
+        f"устройство={os.environ.get('WHISPER_DEVICE') or 'cpu'}, "
         f"хранение аудио {AUDIO_RETENTION_DAYS} дн.")
     processed = load_state()
     results = load_results()

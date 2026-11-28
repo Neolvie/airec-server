@@ -129,6 +129,11 @@ SHERPA_EMB = os.path.join(MODELS_DIR,
                           "3dspeaker_speech_eres2net_base_sv_zh-cn_3dspeaker_16k.onnx")
 
 
+def _sherpa_provider():
+    """Провайдер onnxruntime для диаризации: cuda на видеокарте, иначе cpu."""
+    return "cuda" if os.environ.get("WHISPER_DEVICE") == "cuda" else "cpu"
+
+
 def _sherpa_process(waveform, num_speakers, threads, cluster_threshold):
     """Один проход sherpa-диаризации, возвращает интервалы с метками."""
     import sherpa_onnx
@@ -139,9 +144,10 @@ def _sherpa_process(waveform, num_speakers, threads, cluster_threshold):
         segmentation=sherpa_onnx.OfflineSpeakerSegmentationModelConfig(
             pyannote=sherpa_onnx.OfflineSpeakerSegmentationPyannoteModelConfig(
                 model=SHERPA_SEG),
-            num_threads=threads),
+            num_threads=threads, provider=_sherpa_provider()),
         embedding=sherpa_onnx.SpeakerEmbeddingExtractorConfig(
-            model=SHERPA_EMB, num_threads=threads),
+            model=SHERPA_EMB, num_threads=threads,
+            provider=_sherpa_provider()),
         clustering=sherpa_onnx.FastClusteringConfig(
             num_clusters=num_speakers or -1, threshold=cluster_threshold),
         min_duration_on=0.3,
@@ -179,7 +185,8 @@ def _embed_turns(waveform, turns, threads):
     import sherpa_onnx
     extractor = sherpa_onnx.SpeakerEmbeddingExtractor(
         sherpa_onnx.SpeakerEmbeddingExtractorConfig(
-            model=SHERPA_EMB, num_threads=threads))
+            model=SHERPA_EMB, num_threads=threads,
+            provider=_sherpa_provider()))
     idx, embs = [], []
     for i, t in enumerate(turns):
         if t["end"] - t["start"] < MIN_EMB_SEC:
