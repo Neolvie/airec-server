@@ -152,6 +152,9 @@ SHERPA_EMB = os.path.join(MODELS_DIR,
 
 def _sherpa_provider():
     """Провайдер onnxruntime для диаризации: cuda на видеокарте, иначе cpu."""
+    forced = os.environ.get("DIAR_PROVIDER")
+    if forced:
+        return forced
     return "cuda" if os.environ.get("WHISPER_DEVICE") == "cuda" else "cpu"
 
 
@@ -162,10 +165,45 @@ def _sherpa_seg_model():
     cache_dir = os.environ.get("HF_HOME") or tempfile.gettempdir()
     dst = os.path.join(cache_dir, "pyannote-segmentation-3-0-noif.onnx")
     if not os.path.exists(dst):
-        import segmodel
         os.makedirs(cache_dir, exist_ok=True)
-        segmodel.inline_if(SHERPA_SEG, dst)
+        subprocess.run([sys.executable, os.path.join(PROJECT_DIR, "segmodel.py"),
+                        SHERPA_SEG, dst], check=True)
     return dst
+
+
+def diarize_sherpa_wav(wav, args):
+    """Диаризация sherpa для готового wav 16 кГц по параметрам командной строки."""
+    if not args.speakers and args.cluster_threshold == "auto":
+        return diarize_sherpa_adaptive(wav, args.threads)
+    thr = 1.2 if args.cluster_threshold == "auto" else float(args.cluster_threshold)
+    return diarize_sherpa(wav, args.speakers, args.threads, thr)
+
+
+def diarize_sherpa_isolated(wav, args):
+    """Диаризация sherpa в отдельном процессе; при сбое на cuda повторяет на cpu.
+
+    Отдельный процесс нужен, чтобы аварийное завершение нативных библиотек
+    диаризации не роняло вызывающий процесс.
+    """
+    fd, out = tempfile.mkstemp(suffix=".diar.json")
+    os.close(fd)
+    cmd = [sys.executable, os.path.abspath(__file__), wav, "--diar-only", out,
+           "--threads", str(args.threads),
+           "--cluster-threshold", str(args.cluster_threshold)]
+    if args.speakers:
+        cmd += ["--speakers", str(args.speakers)]
+    try:
+        provider = _sherpa_provider()
+        code = subprocess.run(cmd, env=dict(os.environ, DIAR_PROVIDER=provider)).returncode
+        if code != 0 and provider == "cuda":
+            log(f"[diar] СБОЙ на видеокарте (код {code}), повторяю на процессоре")
+            code = subprocess.run(cmd, env=dict(os.environ, DIAR_PROVIDER="cpu")).returncode
+        if code != 0:
+            raise RuntimeError(f"диаризация завершилась с кодом {code}")
+        with open(out, encoding="utf-8") as f:
+            return json.load(f)
+    finally:
+        os.remove(out)
 
 
 def _sherpa_process(waveform, num_speakers, threads, cluster_threshold):
@@ -539,7 +577,15 @@ def main(argv=None):
     ap.add_argument("--json-out", default=None,
                     help="путь к json с сегментами и словами "
                          "(текстовый диалог при этом не пишется)")
+    ap.add_argument("--diar-only", default=None, metavar="JSON",
+                    help="служебный режим: диаризация sherpa готового wav 16 кГц "
+                         "с записью интервалов в json")
     args = ap.parse_args(argv)
+
+    if args.diar_only:
+        with open(args.diar_only, "w", encoding="utf-8") as f:
+            json.dump(diarize_sherpa_wav(args.audio, args), f, ensure_ascii=False)
+        return
 
     src = os.path.abspath(args.audio)
     if not os.path.exists(src):
@@ -585,13 +631,7 @@ def main(argv=None):
             wav = to_wav16k(src)
             try:
                 if args.engine == "sherpa":
-                    if not args.speakers and args.cluster_threshold == "auto":
-                        result = diarize_sherpa_adaptive(wav, args.threads)
-                    else:
-                        thr = (1.2 if args.cluster_threshold == "auto"
-                               else float(args.cluster_threshold))
-                        result = diarize_sherpa(wav, args.speakers,
-                                                args.threads, thr)
+                    result = diarize_sherpa_isolated(wav, args)
                 else:
                     result = diarize(wav, token, args.speakers,
                                      args.min_speakers, args.max_speakers)

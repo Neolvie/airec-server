@@ -1,5 +1,9 @@
-"""Подготовка модели сегментации pyannote для CUDA-провайдера onnxruntime."""
+"""Подготовка модели сегментации pyannote для CUDA-провайдера onnxruntime.
+
+Запуск: python segmodel.py <исходная модель> <куда сохранить>
+"""
 import os
+import sys
 
 import numpy as np
 
@@ -43,3 +47,7 @@ def inline_if(src, dst):
     tmp = dst + ".tmp"
     onnx.save(model, tmp)
     os.replace(tmp, dst)
+
+
+if __name__ == "__main__":
+    inline_if(sys.argv[1], sys.argv[2])
