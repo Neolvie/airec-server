@@ -13,6 +13,11 @@ services:
       ALLOWED_SN: ${ALLOWED_SN:-}
       WEB_MAX_UPLOAD_MB: ${WEB_MAX_UPLOAD_MB:-2048}
     restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
 
   worker:
     build: ./worker
@@ -38,6 +43,11 @@ services:
       HF_TOKEN: ${HF_TOKEN:-}
       WEB_URL: ${WEB_URL:-}
     restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
 
 volumes:
   whisper-cache:
