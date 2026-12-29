@@ -1,7 +1,7 @@
 # AIREC Upload Server
 
 Сервер приёма аудиозаписей от диктофона AIREC с автоматической расшифровкой:
-faster-whisper + диаризация sherpa-onnx (кто что сказал), «причёсывание»
+TinyASR или faster-whisper + диаризация (кто что сказал), «причёсывание»
 текста через DeepSeek и доставка результатов в Telegram. Работает целиком
 локально/на своём VPS, в облако уходит только текст на нормализацию.
 
@@ -12,7 +12,7 @@ faster-whisper + диаризация sherpa-onnx (кто что сказал), 
 веб-страница  ──логин + файл───────▶ server (Node) ──▶ data/incoming/web/
 Telegram-бот  ──voice/видео/файл──▶ worker (poll)  ──▶ data/incoming/telegram/
                                                           │
-                                          worker: whisper + диаризация
+                                          worker: распознавание + диаризация
                                                           │
                                         data/transcripts/<sn>/
                                           ├─ <дата>_<тема>_source.txt  (сырой диалог)
@@ -66,7 +66,7 @@ Telegram-бот  ──voice/видео/файл──▶ worker (poll)  ──�
 - `POST /api/v1/jobs` — multipart/form-data: `file`, `diarize` (`true`/`false`),
   необязательные `language` и `speakers`. Ответ: `{"id": "..."}`.
 - `GET /api/v1/jobs/<id>` — `{"status": "queued|processing|done|empty|error"}`;
-  при `done` в поле `result` — длительность и сегменты whisper со словами,
+  при `done` в поле `result` — длительность и сегменты со словами,
   таймкодами и меткой говорящего (`null` без диаризации).
 - `DELETE /api/v1/jobs/<id>` — удалить задание и его результат.
 
@@ -125,9 +125,19 @@ docker compose logs -f worker
 
 Первая расшифровка стартует медленно — worker скачивает модель whisper.
 
-### Распознавание на видеокарте NVIDIA
+### Движок распознавания
 
-По умолчанию whisper работает на процессоре. Чтобы распознавать на видеокарте,
+По умолчанию речь распознаёт [TinyASR](https://github.com/dkaraush/tinyasr) –
+на процессоре, без видеокарты. Библиотека собирается, а модель скачивается при
+сборке образа воркера. Вернуться на whisper: `ASR_ENGINE=whisper` в `.env` и
+`docker compose up -d`.
+
+TinyASR распространяется по GPL-3.0. Если передаёте кому-то готовый образ,
+соблюдайте условия этой лицензии.
+
+### Видеокарта NVIDIA
+
+По умолчанию диаризация и whisper работают на процессоре. Чтобы считать на видеокарте,
 нужен драйвер NVIDIA и Docker с доступом к GPU: на Linux – NVIDIA Container
 Toolkit, на Windows – Docker Desktop с движком WSL 2. Проверка:
 
@@ -195,6 +205,7 @@ curl -X POST http://localhost:8080/api/upload \
 
 | Переменная | По умолчанию | Что делает |
 |---|---|---|
+| `ASR_ENGINE` | `tinyasr` | Движок распознавания: `tinyasr` – быстрый, на процессоре, языки `ru`, `en`, `uk`; `whisper` – faster-whisper. Для остальных языков всегда используется whisper |
 | `WHISPER_MODEL` | `medium` | Модель faster-whisper (`small` — быстрее, `large-v3` — точнее) |
 | `WHISPER_DEVICE` | `cpu` | Устройство распознавания; `cuda` выставляет `docker-compose.gpu.yml` |
 | `WHISPER_COMPUTE_TYPE` | — | Точность вычислений; пусто = `int8` на процессоре, `float16` на видеокарте |

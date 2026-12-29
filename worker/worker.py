@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Очередь распознавания: следит за папкой входящих записей, транскрибирует
-каждую (recognize.py: faster-whisper + sherpa-диаризация), причёсывает текст
+каждую (recognize.py: распознавание + диаризация), причёсывает текст
 через DeepSeek (refine.py) и складывает в папку транскриптов два файла:
 *_source.txt (сырой диалог) и *_fine.txt (нормализованный). При наличии
 TELEGRAM_BOT_TOKEN/TELEGRAM_CHAT_ID шлёт уведомления и файлы в Telegram.
@@ -24,6 +24,7 @@ TRANSCRIPTS = os.environ.get("TRANSCRIPTS_DIR", "/data/transcripts")
 STATE_FILE = os.path.join(TRANSCRIPTS, ".processed.json")
 # Итог обработки: rec_id -> {status: ok|empty|error, source, fine}; читает веб-сервер
 RESULTS_FILE = os.path.join(TRANSCRIPTS, ".results.json")
+ASR_ENGINE = os.environ.get("ASR_ENGINE") or "whisper"
 MODEL = os.environ.get("WHISPER_MODEL", "medium")
 LANGUAGE = os.environ.get("LANGUAGE", "ru")
 THREADS = os.environ.get("THREADS", "8")
@@ -299,7 +300,7 @@ def process(rec_id, paths):
     telegram_send(f"🎙 Новая запись: {rec_id}\nРаспознаю...", chat_id=chat)
     t0 = time.time()
     ok, output = run_recognize(
-        [src, "--model", MODEL, "--language", LANGUAGE,
+        [src, "--asr", ASR_ENGINE, "--model", MODEL, "--language", LANGUAGE,
          "--threads", THREADS, "--cluster-threshold", CLUSTER_THRESHOLD,
          "--engine", DIAR_ENGINE, "--out", tmp_out])
     if not ok:
@@ -373,7 +374,8 @@ def process_api(rec_id, paths, meta, results):
     save_results(results)
     log(f"[api] распознаю {src}")
     t0 = time.time()
-    args = [src, "--model", MODEL, "--language", meta.get("language") or LANGUAGE,
+    args = [src, "--asr", ASR_ENGINE, "--model", MODEL,
+            "--language", meta.get("language") or LANGUAGE,
             "--threads", THREADS, "--cluster-threshold", CLUSTER_THRESHOLD,
             "--engine", DIAR_ENGINE, "--json-out", out]
     if not meta.get("diarize", True):
@@ -600,7 +602,8 @@ def cleanup_old_audio(processed):
 
 
 def main():
-    log(f"worker запущен: {INCOMING} -> {TRANSCRIPTS}, model={MODEL}, "
+    log(f"worker запущен: {INCOMING} -> {TRANSCRIPTS}, "
+        f"распознавание={ASR_ENGINE}, модель whisper={MODEL}, "
         f"устройство={os.environ.get('WHISPER_DEVICE') or 'cpu'}, "
         f"модель в памяти={'да' if KEEP_LOADED else 'нет'}, "
         f"диаризация={DIAR_ENGINE}, "

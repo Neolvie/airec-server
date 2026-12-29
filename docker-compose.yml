@@ -27,6 +27,7 @@ services:
       - whisper-cache:/cache
     environment:
       TZ: ${TZ:-UTC}
+      ASR_ENGINE: ${ASR_ENGINE:-tinyasr}
       WHISPER_MODEL: ${WHISPER_MODEL:-medium}
       WHISPER_DEVICE: ${WHISPER_DEVICE:-cpu}
       WHISPER_COMPUTE_TYPE: ${WHISPER_COMPUTE_TYPE:-}

@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Транскрибация аудио (faster-whisper) с диаризацией (pyannote) в формат диалога.
+"""Транскрибация аудио (TinyASR или faster-whisper) с диаризацией в формат диалога.
 
 Использование:
     recognize.py <audio> [--model base|small|medium|large-v3] [--speakers N]
-                 [--language ru] [--out <txt>] [--threads N] [--remerge]
+                 [--asr whisper|tinyasr] [--language ru] [--out <txt>] [--threads N] [--remerge]
                  [--no-diar] [--json-out <json>]
 
 Выход: текстовый файл-диалог:
@@ -11,7 +11,7 @@
     текст реплики...
 
 Промежуточные результаты кэшируются рядом с выходным файлом:
-    <out>.words.json  — слова whisper с таймкодами
+    <out>.words.json  — распознанные слова с таймкодами
     <out>.diar.json   — интервалы говорящих
 --remerge пересобирает диалог из кэшей без повторного распознавания.
 --no-diar пропускает диаризацию; --json-out пишет сегменты и слова с
@@ -128,6 +128,39 @@ def transcribe(wav, model_name, language, threads):
                 f"({fmt_ts(seg.end)} из {fmt_ts(info.duration)})")
     log(f"[whisper] готово: {len(words)} слов за {time.time() - t0:.0f}s")
     return {"words": words, "segments": seg_meta, "duration": info.duration}
+
+
+def transcribe_tinyasr(wav, language, threads):
+    """Распознаёт wav 16 кГц библиотекой TinyASR; формат результата как у transcribe.
+
+    Оценок уверенности TinyASR не отдаёт, поля avg_logprob и no_speech_prob нулевые.
+    """
+    import tinyasr
+    t0 = time.time()
+    log("[tinyasr] распознаю...")
+    samples, _ = load_wav16k(wav)
+    words = []
+    seg_meta = []
+    for phrase in tinyasr.transcribe(samples, language, threads):
+        idx = len(seg_meta)
+        seg_meta.append({"start": phrase[0]["start"], "end": phrase[-1]["end"],
+                         "text": " ".join(w["text"] for w in phrase),
+                         "avg_logprob": 0.0, "no_speech_prob": 0.0})
+        words.extend({"w": w["text"], "start": w["start"], "end": w["end"],
+                      "seg": idx} for w in phrase)
+    log(f"[tinyasr] готово: {len(words)} слов за {time.time() - t0:.0f}s")
+    return {"words": words, "segments": seg_meta,
+            "duration": len(samples) / 16000}
+
+
+def pick_asr(asr, language):
+    """Движок распознавания для языка: whisper, если TinyASR языка не знает."""
+    if asr == "tinyasr":
+        import tinyasr
+        if language not in tinyasr.LANGUAGES:
+            log(f"[tinyasr] язык '{language}' не поддерживается, беру whisper")
+            return "whisper"
+    return asr
 
 
 def load_words_cache(path):
@@ -551,7 +584,7 @@ def write_dialog(replicas, dst):
 
 
 def write_json(rec, labels, dst):
-    """Пишет сегменты whisper со словами, таймкодами и метками говорящих."""
+    """Пишет сегменты распознавания со словами, таймкодами и метками говорящих."""
     words = rec["words"]
     meta = rec.get("segments")
     if meta is None:
@@ -575,6 +608,8 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("audio", help="путь к аудиофайлу (m4a/mp3/wav/ogg...)")
+    ap.add_argument("--asr", default="whisper", choices=["whisper", "tinyasr"],
+                    help="движок распознавания; --model относится только к whisper")
     ap.add_argument("--model", default="base",
                     choices=["tiny", "base", "small", "medium", "large-v3",
                              "large-v3-turbo", "turbo"])
@@ -623,7 +658,8 @@ def main(argv=None):
         sys.exit(f"ОШИБКА: файл не найден: {src}")
     dst = args.out or os.path.splitext(src)[0] + ".dialog.txt"
     base = os.path.splitext(src)[0]
-    words_cache = f"{base}.words.{args.model}.json"
+    asr = pick_asr(args.asr, args.language)
+    words_cache = f"{base}.words.{'tinyasr' if asr == 'tinyasr' else args.model}.json"
     if args.speakers:
         spk_spec = f"n{args.speakers}"
     elif args.engine == "sherpa":
@@ -650,7 +686,10 @@ def main(argv=None):
             log(f"[ffmpeg] конвертация + speechnorm: {src}")
             wav = to_wav16k(src, normalize=True)
             try:
-                result = transcribe(wav, args.model, args.language, args.threads)
+                if asr == "tinyasr":
+                    result = transcribe_tinyasr(wav, args.language, args.threads)
+                else:
+                    result = transcribe(wav, args.model, args.language, args.threads)
             finally:
                 os.remove(wav)
             with open(words_cache, "w", encoding="utf-8") as f:
